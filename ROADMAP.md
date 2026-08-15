@@ -23,7 +23,12 @@ Legend: ✅ done · 🟡 partial/local-only · ⬜ open
 - [x] Foundry Agent Service client (`src/agent/foundry.py`) — endpoint
       `.../api/projects/qmfi-research-project`, **OpenAI Responses protocol**
       (`/agents/{id}/endpoint/protocols/openai/responses`), api-version
-      `2025-05-15-preview` (verified).
+      `2025-05-15-preview` (verified). Request shape fixed to match the
+      verified `idun-sdk` contract: `model="model-router"`, `input` as a
+      string, **NO `tools` key** (agent owns capabilities → 400 otherwise),
+      `max_output_tokens` set. Native tool trace parsed from `output[]`
+      (`web_search_call` / `message` → steps). Live probe returns 401
+      (auth) not 400 (shape) → request is accepted.
 - [x] Env-based backend selection (`src/agent/service.py` `build_llm()`):
       Foundry > Azure OpenAI > FakeLLM. **No secrets in code.**
 - [x] **Live Foundry call VERIFIED (2026-07-25):** Entra token via
