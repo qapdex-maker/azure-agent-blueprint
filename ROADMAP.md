@@ -70,7 +70,13 @@ Legend: ✅ done · 🟡 partial/local-only · ⬜ open
 ## Phase 4 — Hardening & next features (⬜)
 - [ ] Real LLM tool-calling (parse native function_call, not scripted TOOL()).
 - [ ] Durable checkpointing backend (Redis, per durable-task `reliable_streaming`).
-- [ ] Auth on the HTTP service (Entra ID / API key) — currently open.
+- [x] **Auth on the HTTP service** — `service.py` now enforces a host
+      allow-list (loopback + `ALLOWED_HOSTS`) returning 403 on unknown hosts,
+      and optional API-key auth (`SERVICE_API_KEY` via `Authorization: Bearer`
+      or `?key=`) returning 401 when set. When no key is configured it runs
+      OPEN with a startup warning (local/dev only). Security headers added
+      (no-sniff, frame-deny, no-store). Status: **done (2026-08-15)**.
+- [ ] Real LLM tool-calling (parse native function_call, not scripted TOOL()).
 - [ ] CI: run `run_tests.sh` on push (GitHub Actions).
 - [ ] Cost/usage telemetry dashboard (App Insights already wired).
 - [ ] Multi-region / failover for the Container App.

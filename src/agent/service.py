@@ -3,6 +3,15 @@
 In production this exposes the agent over HTTP (port 8000, matches Bicep
 ingress targetPort). Uses only stdlib so it runs without extra deps; swap for
 FastAPI in a real deployment. Local `python -m src.agent.service` starts it.
+
+Security (aligned with the Idun router conventions):
+  * Host allow-list — only loopback + explicitly allowed hosts are served.
+    A request to a non-allowed Host gets 403 (prevents DNS-rebinding /
+    accidental exposure behind a tunnel).
+  * Optional API-key auth — set SERVICE_API_KEY to require a Bearer token
+    (or `?key=` query). When unset, the service runs OPEN (local/dev only)
+    and logs a warning. Never hardcode a key.
+  * Hardened response headers (no-sniff, frame-deny, no-store, CORS opt-in).
 """
 from __future__ import annotations
 
@@ -11,12 +20,20 @@ import json
 import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
 
 from src.agent.base import Agent, Message
 from src.agent.localllm import LocalLLM
 from src.agent.azure import AzureOpenAIClient
 from src.agent.foundry import FoundryClient
 from src.tools.builtin import CostLookupTool, RemediationScriptTool, ClockTool
+
+
+# --- config (env, never hardcoded secrets) ---------------------------------
+SERVICE_API_KEY = os.environ.get("SERVICE_API_KEY") or ""
+# loopback by default; extend with ALLOWED_HOSTS="host1,host2" (comma-sep)
+_ALLOWED = {"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"}
+_ALLOWED.update(h.strip() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip())
 
 
 def build_llm():
@@ -59,25 +76,99 @@ def build_agent() -> Agent:
 AGENT = build_agent()
 
 
-class Handler(BaseHTTPRequestHandler):
-    def do_POST(self):  # noqa: N802
-        length = int(self.headers.get("Content-Length", 0))
-        body = json.loads(self.rfile.read(length) or b"{}")
-        prompt = body.get("prompt", "")
-        answer = asyncio.run(AGENT.chat(prompt))
-        payload = json.dumps({"answer": answer}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(payload)
+def _send_json(handler, payload, code=200):
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    handler.send_response(code)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("X-Frame-Options", "DENY")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Content-Length", str(len(data)))
+    handler.end_headers()
+    handler.wfile.write(data)
 
-    def log_message(self, format, *args):  # noqa: A002  (silence default logging noise)
-        pass
+
+def _host_allowed(host_header: str) -> bool:
+    if not host_header:
+        return True  # benign for loopback-only dev servers
+    host = host_header.split(":")[0].strip().lower()
+    return host in _ALLOWED
+
+
+def _auth_ok(handler) -> bool:
+    """Return True if no key is configured (open/dev) or the request presents
+    a valid key via Bearer header or ?key= query."""
+    if not SERVICE_API_KEY:
+        return True
+    auth = handler.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        return auth[len("Bearer "):].strip() == SERVICE_API_KEY
+    q = parse_qs(urlparse(handler.path).query)
+    if q.get("key"):
+        return q["key"][0] == SERVICE_API_KEY
+    return False
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "AzureAgentBlueprint/1.0"
+
+    def _secured(self) -> bool:
+        """Apply host + auth guards. Returns False (and sends the error) if blocked."""
+        host = self.headers.get("Host", "")
+        if not _host_allowed(host):
+            self.send_error(403, "Host not allowed")
+            return False
+        if not _auth_ok(self):
+            self.send_error(401, "Unauthorized - set Authorization: Bearer <SERVICE_API_KEY>")
+            return False
+        return True
+
+    def do_OPTIONS(self):  # CORS preflight
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.end_headers()
+
+    def do_GET(self):
+        if not self._secured():
+            return
+        _send_json(self, {
+            "service": "azure-agent-blueprint",
+            "status": "ok",
+            "auth": "open" if not SERVICE_API_KEY else "required",
+            "agent": AGENT.name,
+        })
+
+    def do_POST(self):
+        if not self._secured():
+            return
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except Exception as e:
+            _send_json(self, {"error": f"bad request: {e}"}, code=400)
+            return
+        prompt = body.get("prompt", "")
+        if not prompt:
+            _send_json(self, {"error": "missing 'prompt'"}, code=400)
+            return
+        try:
+            answer = asyncio.run(AGENT.chat(prompt))
+        except Exception as e:  # surface agent errors cleanly, never crash loop
+            _send_json(self, {"error": f"{type(e).__name__}: {e}"}, code=500)
+            return
+        _send_json(self, {"answer": answer})
+
+    def log_message(self, format, *args):
+        pass  # silence default logging noise
 
 
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
-    print(f"[service] listening on :{port}")
+    if not SERVICE_API_KEY:
+        print("[service] WARNING: SERVICE_API_KEY not set — running OPEN (local/dev only).")
+    print(f"[service] listening on :{port} (hosts: {sorted(_ALLOWED)})")
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 
 
