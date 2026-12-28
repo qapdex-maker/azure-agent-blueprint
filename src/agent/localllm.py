@@ -1,7 +1,8 @@
-"""Fake / scripted LLM client for local development and unit tests.
+"""Local / scripted LLM client for local development and unit tests.
 
 Keeps the agent loop fully exercisable WITHOUT an Azure OpenAI account. In
-production this is swapped for `AzureOpenAIClient` (see src/agent/azure.py).
+production this is swapped for `AzureOpenAIClient` (see src/agent/azure.py)
+or `FoundryClient` (see src/agent/foundry.py).
 """
 from __future__ import annotations
 

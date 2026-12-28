@@ -7,7 +7,8 @@ FastAPI in a real deployment. Local `python -m src.agent.service` starts it.
 Security (aligned with the Idun router conventions):
   * Host allow-list — only loopback + explicitly allowed hosts are served.
     A request to a non-allowed Host gets 403 (prevents DNS-rebinding /
-    accidental exposure behind a tunnel).
+    accidental exposure behind a tunnel). Set ALLOWED_HOSTS to the Container
+    Apps FQDN in production.
   * Optional API-key auth — set SERVICE_API_KEY to require a Bearer token
     (or `?key=` query). When unset, the service runs OPEN (local/dev only)
     and logs a warning. Never hardcode a key.
@@ -29,11 +30,22 @@ from src.agent.foundry import FoundryClient
 from src.tools.builtin import CostLookupTool, RemediationScriptTool, ClockTool
 
 
-# --- config (env, never hardcoded secrets) ---------------------------------
-SERVICE_API_KEY = os.environ.get("SERVICE_API_KEY") or ""
 # loopback by default; extend with ALLOWED_HOSTS="host1,host2" (comma-sep)
-_ALLOWED = {"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"}
-_ALLOWED.update(h.strip() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip())
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"}
+
+
+def _service_api_key() -> str:
+    return os.environ.get("SERVICE_API_KEY") or ""
+
+
+def _allowed_hosts() -> set[str]:
+    allowed = set(_LOOPBACK_HOSTS)
+    allowed.update(
+        h.strip().lower()
+        for h in os.environ.get("ALLOWED_HOSTS", "").split(",")
+        if h.strip()
+    )
+    return allowed
 
 
 def build_llm():
@@ -53,12 +65,13 @@ def build_llm():
             api_key=os.environ.get("FOUNDRY_API_KEY"),
             agent_id=os.environ.get("FOUNDRY_AGENT_ID"),
             token=os.environ.get("FOUNDRY_TOKEN"),
+            api_version=os.environ.get("FOUNDRY_API_VERSION"),
         )
     if aoai_ep:
         return AzureOpenAIClient(
             endpoint=aoai_ep,
             api_key=os.environ.get("AZURE_OPENAI_API_KEY"),
-            deployment=os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4o"),
+            deployment=os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1"),
         )
     return LocalLLM()
 
@@ -91,21 +104,30 @@ def _send_json(handler, payload, code=200):
 def _host_allowed(host_header: str) -> bool:
     if not host_header:
         return True  # benign for loopback-only dev servers
-    host = host_header.split(":")[0].strip().lower()
-    return host in _ALLOWED
+    allowed = _allowed_hosts()
+    raw = host_header.strip().lower()
+    if raw in allowed:
+        return True
+    # Strip a trailing :port (IPv4 / hostname). Keep bracketed IPv6 intact.
+    if raw.startswith("["):
+        host = raw.split("]")[0] + "]"
+    else:
+        host = raw.split(":")[0]
+    return host in allowed
 
 
 def _auth_ok(handler) -> bool:
     """Return True if no key is configured (open/dev) or the request presents
     a valid key via Bearer header or ?key= query."""
-    if not SERVICE_API_KEY:
+    expected = _service_api_key()
+    if not expected:
         return True
     auth = handler.headers.get("Authorization", "")
     if auth.startswith("Bearer "):
-        return auth[len("Bearer "):].strip() == SERVICE_API_KEY
+        return auth[len("Bearer "):].strip() == expected
     q = parse_qs(urlparse(handler.path).query)
     if q.get("key"):
-        return q["key"][0] == SERVICE_API_KEY
+        return q["key"][0] == expected
     return False
 
 
@@ -133,10 +155,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._secured():
             return
+        key = _service_api_key()
         _send_json(self, {
             "service": "azure-agent-blueprint",
             "status": "ok",
-            "auth": "open" if not SERVICE_API_KEY else "required",
+            "auth": "open" if not key else "required",
             "agent": AGENT.name,
         })
 
@@ -166,9 +189,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
-    if not SERVICE_API_KEY:
+    if not _service_api_key():
         print("[service] WARNING: SERVICE_API_KEY not set — running OPEN (local/dev only).")
-    print(f"[service] listening on :{port} (hosts: {sorted(_ALLOWED)})")
+    print(f"[service] listening on :{port} (hosts: {sorted(_allowed_hosts())})")
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 
 

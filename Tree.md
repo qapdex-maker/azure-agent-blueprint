@@ -27,7 +27,7 @@ azure-agent-blueprint/
 ├── ROADMAP.md                 # phased plan (Phase 1 Foundry LIVE verified)
 ├── azure.yaml                 # azd config (azd up)
 ├── Dockerfile                 # python:3.12-slim, non-root
-├── requirements.txt           # openai, azure-monitor-opentelemetry, opentelemetry-api, pytest, httpx
+├── requirements.txt           # openai, azure-identity, httpx, PyYAML, pytest, monitor/otel
 ├── .gitignore                 # excludes .env, __pycache__, token caches
 ├── docs/
 │   └── SETUP.md               # verified Foundry auth (azure-identity device-code, no az CLI)
@@ -38,7 +38,7 @@ azure-agent-blueprint/
 ├── src/
 │   ├── agent/
 │   │   ├── base.py            # Agent + Tool + LLMClient (MAF-style chaining, bounded steps)
-│   │   ├── fakellm.py         # hermetic local LLM (tests)
+│   │   ├── localllm.py        # hermetic local LLM (tests)
 │   │   ├── azure.py           # Azure OpenAI client (endpoint 1)
 │   │   ├── foundry.py         # Foundry Agent Service client (endpoint 2, Responses protocol)
 │   │   ├── observability.py   # OpenTelemetry + Azure Monitor
@@ -49,7 +49,10 @@ azure-agent-blueprint/
 │   │   └── builtin.py         # MCP-compatible cost/remediation/clock tools
 │   └── (pycache excluded)
 ├── tests/
-│   └── test_core.py           # 5 unit tests (all pass)
+│   ├── test_core.py           # agent core unit tests
+│   ├── test_foundry.py        # Foundry URL / api-version=v1
+│   ├── test_azure.py          # Azure OpenAI v1 base_url normalization
+│   └── test_service.py        # HTTP service allow-list + API key
 └── scripts/
     ├── deploy.sh              # azd up wrapper (isolated, trap-cleanup)
     ├── run_tests.sh           # mktemp isolated + py_compile + pytest
@@ -61,7 +64,7 @@ azure-agent-blueprint/
 - 13 source repos were explored (see session summary) to derive the Gold-Path.
 - `azure-agent-blueprint` is the deliverable, pushed to
   `github.com/qapdex-maker/azure-agent-blueprint` (public).
-- Live Foundry call verified 2026-07-25 (gpt-5.4, agent NatureLM-Idun-5-MoE,
-  api-version 2025-05-15-preview).
+- Live Foundry call verified 2026-07-25 (gpt-5.4, agent NatureLM-Idun-5-MoE).
+  Current client default api-version is `v1`.
 - `AzureLocal/` and `msdocs-tomcat-mysql-sample-app/` are out-of-scope
   (infra/sample-app, not agent frameworks).

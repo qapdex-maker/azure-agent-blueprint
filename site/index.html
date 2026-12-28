@@ -69,13 +69,15 @@
      → OpenTelemetry → Application Insights
      (IaC: Bicep provisioned via azd)</div>
     <h3>Cloud LLM backends</h3>
-    <pre><code># Foundry Agent Service (endpoint 2)
+    <pre><code># Foundry Agent Service (endpoint 2) — bare resource URL or full project URL
 FOUNDRY_PROJECT_ENDPOINT=https://qmfi-research-project-resource.services.ai.azure.com/api/projects/qmfi-research-project
+# api-version=v1
 
-# Azure OpenAI (endpoint 1)
+# Azure OpenAI v1 (endpoint 1) — bare host or /openai/v1; default deployment gpt-4.1
 AZURE_OPENAI_ENDPOINT=https://qmfi-research-project-resource.openai.azure.com/openai/v1
+AZURE_OPENAI_DEPLOYMENT=gpt-4.1
 
-# neither set → FakeLLM (hermetic local runs)</code></pre>
+# neither set → LocalLLM (hermetic local runs)</code></pre>
   </section>
 
   <section>
@@ -83,7 +85,7 @@ AZURE_OPENAI_ENDPOINT=https://qmfi-research-project-resource.openai.azure.com/op
     <pre><code>bash scripts/run_tests.sh
 # py_compile OK · 5/5 unit tests PASS · deploy.sh + azure.yaml valid
 
-python3 -m src.agent.service 8000   # boots (FakeLLM); Foundry/AOAI if env set</code></pre>
+python3 -m src.agent.service 8000   # boots (LocalLLM); Foundry/AOAI if env set</code></pre>
     <ul class="checks">
       <li><span class="ok">✅</span> Agent tool dispatch &amp; final-answer synthesis</li>
       <li><span class="ok">✅</span> Tool errors caught, never crash the loop</li>
@@ -97,6 +99,7 @@ python3 -m src.agent.service 8000   # boots (FakeLLM); Foundry/AOAI if env set</
     <h2>Deploy (Gold-Path)</h2>
     <pre><code>cd Microsoft/azure-agent-blueprint
 export AZURE_OPENAI_ENDPOINT="https://&lt;your&gt;.openai.azure.com/"
+export AZURE_OPENAI_DEPLOYMENT="gpt-4.1"
 bash scripts/deploy.sh        # azd up → Bicep → Container App</code></pre>
     <p style="color:var(--muted);margin-top:12px">Requires <code>az</code> + <code>azd</code> + <code>docker</code> on the deploy host.</p>
   </section>

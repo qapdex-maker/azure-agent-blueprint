@@ -35,18 +35,60 @@ from __future__ import annotations
 
 import os
 import time
-from typing import List, Optional
+from typing import List, Optional, Tuple
+from urllib.parse import urlparse
 
 from src.agent.base import LLMClient, Message, Tool
 
 _TOKEN_RESOURCE = "https://ai.azure.com/.default"  # Entra scope for Foundry
 
-# Verified working defaults for qmfi-research-project (see idun-sdk ROADMAP).
+# Optional local defaults; URL / constructor / env always win when provided.
 _DEFAULT_BASE = "https://qmfi-research-project-resource.services.ai.azure.com"
 _DEFAULT_PROJECT = "qmfi-research-project"
 _DEFAULT_AGENT = "NatureLM-Idun-5-MoE"
-_DEFAULT_API_VERSION = "2025-05-15-preview"
+_DEFAULT_API_VERSION = "v1"
 _RETRYABLE = {500, 502, 503, 429}
+_PROJECTS_MARKER = "/api/projects/"
+
+
+def normalize_foundry_endpoint(
+    endpoint: str,
+    project: Optional[str] = None,
+) -> Tuple[str, str]:
+    """Return (resource_base, project_name) from a bare or project URL.
+
+    Accepts both:
+      * https://<account>.services.ai.azure.com
+      * https://<account>.services.ai.azure.com/api/projects/<project>
+    Never leaves `/api/projects/{project}` on the base, so callers can append
+    that path once without doubling it. Project name is taken from an explicit
+    `project` argument, then from the URL, then FOUNDRY_PROJECT, then the
+    local default.
+    """
+    raw = (endpoint or "").strip()
+    if not raw:
+        raw = _DEFAULT_BASE
+    raw = raw.rstrip("/")
+
+    extracted: Optional[str] = None
+    base = raw
+    marker_at = raw.lower().find(_PROJECTS_MARKER)
+    if marker_at != -1:
+        base = raw[:marker_at].rstrip("/")
+        rest = raw[marker_at + len(_PROJECTS_MARKER) :]
+        extracted = rest.split("/")[0].split("?")[0].strip() or None
+
+    resolved = (
+        (project.strip() if project else None)
+        or extracted
+        or (os.environ.get("FOUNDRY_PROJECT") or "").strip()
+        or _DEFAULT_PROJECT
+    )
+    # Drop a trailing slash and any accidental scheme-less input leftovers.
+    parsed = urlparse(base if "://" in base else f"https://{base}")
+    if parsed.scheme and parsed.netloc:
+        base = f"{parsed.scheme}://{parsed.netloc}"
+    return base.rstrip("/"), resolved
 
 
 class FoundryClient(LLMClient):
@@ -65,9 +107,9 @@ class FoundryClient(LLMClient):
         timeout: float = 120.0,
     ) -> None:
         # Accept either explicit base/project (idun-sdk style) or the
-        # blueprint's historic `project_endpoint` (== base URL).
-        self.base = (base or project_endpoint or _DEFAULT_BASE).rstrip("/")
-        self.project = project or _DEFAULT_PROJECT
+        # blueprint's `project_endpoint` (bare resource URL or full project URL).
+        endpoint = base or project_endpoint or os.environ.get("FOUNDRY_PROJECT_ENDPOINT") or _DEFAULT_BASE
+        self.base, self.project = normalize_foundry_endpoint(endpoint, project=project)
         self.agent_id = agent_id or os.environ.get("FOUNDRY_AGENT_ID") or _DEFAULT_AGENT
         self.api_version = (
             api_version or os.environ.get("FOUNDRY_API_VERSION") or _DEFAULT_API_VERSION
