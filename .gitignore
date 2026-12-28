@@ -20,3 +20,10 @@ azd.env
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Bicep build output
+infra/*.json
+!infra/main.parameters.json
+infra/main.json
+infra/resources.json
+

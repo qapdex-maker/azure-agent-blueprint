@@ -19,18 +19,19 @@ Legend: ✅ done · 🟡 partial/local-only · ⬜ open
 
 ## Phase 1 — Cloud LLM backends (✅ code, ✅ Foundry live verified)
 - [x] Azure OpenAI client (`src/agent/azure.py`) — endpoint
-      `https://qmfi-research-project-resource.openai.azure.com/openai/v1`.
+      `https://qmfi-research-project-resource.openai.azure.com/openai/v1`
+      (Azure OpenAI v1 client; default deployment `gpt-4.1`).
 - [x] Foundry Agent Service client (`src/agent/foundry.py`) — endpoint
       `.../api/projects/qmfi-research-project`, **OpenAI Responses protocol**
       (`/agents/{id}/endpoint/protocols/openai/responses`), api-version
-      `2025-05-15-preview` (verified). Request shape fixed to match the
+      `v1`. Request shape fixed to match the
       verified `idun-sdk` contract: `model="model-router"`, `input` as a
       string, **NO `tools` key** (agent owns capabilities → 400 otherwise),
       `max_output_tokens` set. Native tool trace parsed from `output[]`
       (`web_search_call` / `message` → steps). Live probe returns 401
       (auth) not 400 (shape) → request is accepted.
 - [x] Env-based backend selection (`src/agent/service.py` `build_llm()`):
-      Foundry > Azure OpenAI > FakeLLM. **No secrets in code.**
+      Foundry > Azure OpenAI > LocalLLM. **No secrets in code.**
 - [x] **Live Foundry call VERIFIED (2026-07-25):** Entra token via
       `azure-identity` device-code (az CLI not installable on Android);
       `FoundryClient.complete()` returns real model output (gpt-5.4, agent
@@ -77,7 +78,7 @@ Legend: ✅ done · 🟡 partial/local-only · ⬜ open
       OPEN with a startup warning (local/dev only). Security headers added
       (no-sniff, frame-deny, no-store). Status: **done (2026-08-15)**.
 - [ ] Real LLM tool-calling (parse native function_call, not scripted TOOL()).
-- [ ] CI: run `run_tests.sh` on push (GitHub Actions).
+- [x] CI: run `run_tests.sh` on push (GitHub Actions).
 - [ ] Cost/usage telemetry dashboard (App Insights already wired).
 - [ ] Multi-region / failover for the Container App.
 - [ ] Wire `NatureLM-Idun-5-MoE` tools (web_search, memory_search) as blueprint
@@ -95,7 +96,7 @@ Legend: ✅ done · 🟡 partial/local-only · ⬜ open
 ## How to verify current state
 ```bash
 bash scripts/run_tests.sh          # 5/5 tests, EXIT=0
-python3 -m src.agent.service 8000  # boots (FakeLLM); Foundry/AOAI if env set
+python3 -m src.agent.service 8000  # boots (LocalLLM); Foundry/AOAI if env set
 # Live Foundry call (needs fresh token):
 python3 scripts/foundry_token.py --export   # FOUNDRY_TOKEN=...
 export FOUNDRY_PROJECT_ENDPOINT="https://qmfi-research-project-resource.services.ai.azure.com"

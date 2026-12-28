@@ -16,9 +16,9 @@ observed across 13 repos in `Microsoft/`:
 - **Observability** (`src/agent/observability.py`) — OpenTelemetry + Azure Monitor
   (Application Insights), on by default (matches get-started / foundry samples).
 - **Two cloud LLM backends, env-selected** (no secrets in code):
-  - `src/agent/azure.py` — Azure OpenAI (endpoint 1)
+  - `src/agent/azure.py` — Azure OpenAI v1 (`OpenAI` client, `/openai/v1/`)
   - `src/agent/foundry.py` — **Azure AI Foundry Agent Service** (endpoint 2,
-    project URL). Selected when `FOUNDRY_PROJECT_ENDPOINT` is set.
+    project URL, `api-version=v1`). Selected when `FOUNDRY_PROJECT_ENDPOINT` is set.
 - **Infra-as-Code** (`infra/main.bicep` + `azure.yaml`) — `azd up` one-command
   deploy: RG → Log Analytics + App Insights → Container App + Managed Identity.
 - **Container** (`Dockerfile`, non-root) + **HTTP service** (`src/agent/service.py`).
@@ -33,12 +33,13 @@ User → Container App (svc, :8000) → Managed Identity
 
 ## Local verification (no Azure needed)
 ```bash
-cd Microsoft/azure-agent-blueprint
-python -m pytest tests/ -q          # or: python tests/test_core.py
+python -m pip install -r requirements.txt
+python -m pytest tests/ -q
+bash scripts/run_tests.sh
 python -m src.agent.service 8000     # smoke-test HTTP endpoint
 bash -n scripts/deploy.sh            # syntax-check deploy script
 ```
-Uses `FakeLLM` so the full agent loop + tool dispatch run hermetically.
+Uses `LocalLLM` so the full agent loop + tool dispatch run hermetically.
 
 ## Deploy (Gold-Path — run on an Azure-capable host)
 Prereqs: `az`, `azd`, `docker` installed; Azure subscription with Azure OpenAI
@@ -46,20 +47,27 @@ or Foundry quota in the target region.
 
 Two LLM backends are supported (selected by env, no secrets in code):
 - **Azure AI Foundry Agent Service** (endpoint 2): set `FOUNDRY_PROJECT_ENDPOINT`
-  to your project URL, e.g.
-  `https://qmfi-research-project-resource.services.ai.azure.com/api/projects/qmfi-research-project`
+  to a bare resource URL or a full project URL, e.g.
+  `https://<account>.services.ai.azure.com`
+  or
+  `https://<account>.services.ai.azure.com/api/projects/<project>`
   and optionally `FOUNDRY_AGENT_ID` + `FOUNDRY_API_KEY` (or Entra token).
-- **Azure OpenAI** (endpoint 1): set `AZURE_OPENAI_ENDPOINT` + `AZURE_OPENAI_API_KEY`
-  (+ `AZURE_OPENAI_DEPLOYMENT`, default `gpt-4o`).
-If neither is set, the service falls back to `FakeLLM` (hermetic local runs).
+  The client calls the responses protocol with `api-version=v1`.
+- **Azure OpenAI** (endpoint 1): set `AZURE_OPENAI_ENDPOINT` (bare host or
+  `/openai/v1`) and optionally `AZURE_OPENAI_API_KEY`. When the key is unset,
+  the client uses Entra / Managed Identity (`DefaultAzureCredential`).
+  `AZURE_OPENAI_DEPLOYMENT` defaults to `gpt-4.1`.
+If neither is set, the service falls back to `LocalLLM` (hermetic local runs).
 ```bash
-cd Microsoft/azure-agent-blueprint
 export AZURE_OPENAI_ENDPOINT="https://<your>.openai.azure.com/"
+export AZURE_OPENAI_DEPLOYMENT="gpt-4.1"
 bash scripts/deploy.sh
 ```
 `azd up` provisions infra/bicep, builds the container, and deploys to Container Apps.
-Swap `FakeLLM` → `AzureOpenAIClient` (already coded in `src/agent/azure.py`) by
-setting `AZURE_OPENAI_ENDPOINT` in the Bicep env block.
+`scripts/deploy.sh` sets `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT`, which
+`infra/main.parameters.json` maps onto the Bicep parameters `openAiEndpoint` /
+`openAiDeployment`. Swap `LocalLLM` → `AzureOpenAIClient` by setting
+`AZURE_OPENAI_ENDPOINT` (Bicep injects it into the Container App env).
 
 ## Guardrails (inherited from the samples)
 - Tools are **read/write, never delete**.
